@@ -4,7 +4,53 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import rehypeSlug from "rehype-slug";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
+import MermaidDiagram from "@/components/MermaidDiagram";
+
+function normalizeMarkdownMath(markdown: string): string {
+  const lines = markdown.split("\n");
+  const out: string[] = [];
+  let inCodeFence = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("```")) {
+      inCodeFence = !inCodeFence;
+      out.push(line);
+      continue;
+    }
+    if (inCodeFence) {
+      out.push(line);
+      continue;
+    }
+
+    // Single-line display math: $$...$$
+    if (trimmed.startsWith("$$") && trimmed.endsWith("$$") && trimmed.length > 4) {
+      const inner = trimmed.slice(2, -2).trim();
+      out.push("", "$$", inner, "$$", "");
+      continue;
+    }
+
+    // Opening $$ with content on same line: $$...
+    if (trimmed.startsWith("$$") && trimmed.length > 2) {
+      out.push("", "$$", trimmed.slice(2).trimStart());
+      continue;
+    }
+
+    // Closing $$ with content on same line: ...$$
+    if (trimmed.endsWith("$$") && trimmed.length > 2) {
+      out.push(trimmed.slice(0, -2).trimEnd(), "$$", "");
+      continue;
+    }
+
+    out.push(line);
+  }
+
+  return out.join("\n");
+}
 import {
   ChevronLeft,
   FileText,
@@ -524,10 +570,13 @@ export default function DocBlogViewer({
                     <div className="h-4 w-2/3 bg-neutral-100 rounded" />
                   </div>
                 ) : docContent ? (
-                  <article className="text-neutral-700 text-sm sm:text-base leading-relaxed">
+                  <article className="text-neutral-700 text-sm sm:text-base leading-relaxed min-w-0">
                     <ReactMarkdown
-                      remarkPlugins={[remarkGfm]}
-                      rehypePlugins={[rehypeSlug]}
+                      remarkPlugins={[remarkGfm, remarkMath]}
+                      rehypePlugins={[
+                        rehypeSlug,
+                        [rehypeKatex, { strict: false, throwOnError: false }],
+                      ]}
                       components={{
                         h1: ({ children }) => (
                           <h1 className="text-2xl font-bold tracking-tight text-neutral-900 mt-8 mb-4 scroll-mt-24">
@@ -549,6 +598,14 @@ export default function DocBlogViewer({
                           >
                             {children}
                           </h3>
+                        ),
+                        h4: ({ id, children }) => (
+                          <h4
+                            id={id}
+                            className="text-base font-semibold tracking-tight text-neutral-900 mt-6 mb-2.5 scroll-mt-24"
+                          >
+                            {children}
+                          </h4>
                         ),
                         p: ({ children }) => <p className="mb-4 leading-relaxed">{children}</p>,
                         ul: ({ children }) => (
@@ -574,11 +631,28 @@ export default function DocBlogViewer({
                             {children}
                           </a>
                         ),
-                        pre: ({ children }) => (
-                          <pre className="my-5 p-4 rounded-xl bg-neutral-50 border border-neutral-200/80 font-mono text-xs text-neutral-800 leading-relaxed overflow-x-auto">
-                            {children}
-                          </pre>
-                        ),
+                        pre: ({ children }) => {
+                          const child = React.Children.only(children) as React.ReactElement<{
+                            className?: string;
+                            children?: React.ReactNode;
+                          }>;
+                          if (
+                            React.isValidElement(child) &&
+                            typeof child.props?.className === "string" &&
+                            child.props.className.includes("language-mermaid")
+                          ) {
+                            const chartText = String(child.props.children ?? "").replace(
+                              /\n$/,
+                              ""
+                            );
+                            return <MermaidDiagram chart={chartText} />;
+                          }
+                          return (
+                            <pre className="my-5 p-4 rounded-xl bg-neutral-50 border border-neutral-200/80 font-mono text-xs text-neutral-800 leading-relaxed overflow-x-auto">
+                              {children}
+                            </pre>
+                          );
+                        },
                         code: ({ className, children, ...props }) => {
                           const isBlock = Boolean(className?.includes("language-"));
                           if (isBlock) {
@@ -615,7 +689,7 @@ export default function DocBlogViewer({
                         ),
                       }}
                     >
-                      {docContent}
+                      {normalizeMarkdownMath(docContent)}
                     </ReactMarkdown>
                   </article>
                 ) : currentItem.content || children || (

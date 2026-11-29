@@ -33,3 +33,23 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #d4d4d4;
 }
+
+/* Prevent wide KaTeX display formulas from overlapping sidebars; allow horizontal scroll without visible scrollbar */
+.katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.75rem 0;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.katex-display::-webkit-scrollbar {
+  display: none;
+}
+
+.katex-display > .katex {
+  display: inline-block;
+  min-width: min-content;
+  white-space: nowrap;
+}
