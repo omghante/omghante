@@ -2,6 +2,9 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import rehypeSlug from "rehype-slug";
 import {
   ChevronLeft,
   FileText,
@@ -23,6 +26,8 @@ export interface DocBlogItem {
   title: string;
   subtitle?: string;
   summary?: string;
+  path?: string;
+  repo?: string;
   tags?: Array<{ label: string; icon?: React.ReactNode; color?: string }>;
   toc?: Array<{ id: string; label: string }>;
   content?: React.ReactNode;
@@ -189,6 +194,10 @@ export default function DocBlogViewer({
     g.items.some((it) => it.id === selectedId)
   );
 
+  const selectedPath = currentItem?.path;
+  const selectedRepo = currentItem?.repo;
+  const hasCustomContent = Boolean(currentItem?.content);
+
   useEffect(() => {
     if (!selectedId) {
       setDocContent(null);
@@ -196,43 +205,42 @@ export default function DocBlogViewer({
       return;
     }
 
-    const item = defaultItemsList.find((it) => it.id === selectedId);
-    if (!item) return;
-
-    if (item.content) {
+    if (hasCustomContent || !selectedPath) {
       setDocContent(null);
       setCustomToc(null);
       return;
     }
 
-    const repo = (item as any).repo;
-    const path = (item as any).path;
+    const endpoint = isBlog
+      ? `/api/github-blogs?file=${encodeURIComponent(selectedPath)}`
+      : selectedRepo
+      ? `/api/github-docs?repo=${encodeURIComponent(selectedRepo)}&file=${encodeURIComponent(selectedPath)}`
+      : null;
 
-    if (repo && path) {
-      let isMounted = true;
-      setDocLoading(true);
-      fetch(
-        `/api/github-docs?repo=${encodeURIComponent(repo)}&file=${encodeURIComponent(path)}`
-      )
-        .then((res) => res.json())
-        .then((data) => {
-          if (isMounted && data.content) {
-            setDocContent(data.content);
-            if (Array.isArray(data.toc) && data.toc.length > 0) {
-              setCustomToc(data.toc);
-            }
+    if (!endpoint) return;
+
+    let isMounted = true;
+    setDocLoading(true);
+    fetch(endpoint)
+      .then((res) => res.json())
+      .then((data) => {
+        if (isMounted && data.content) {
+          setDocContent(data.content);
+          if (Array.isArray(data.toc) && data.toc.length > 0) {
+            setCustomToc(data.toc);
+            setActiveTocId(data.toc[0].id);
           }
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (isMounted) setDocLoading(false);
-        });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (isMounted) setDocLoading(false);
+      });
 
-      return () => {
-        isMounted = false;
-      };
-    }
-  }, [selectedId, defaultItemsList]);
+    return () => {
+      isMounted = false;
+    };
+  }, [selectedId, isBlog, selectedPath, selectedRepo, hasCustomContent]);
 
   const currentToc = customToc || currentItem.toc || defaultToc;
   const currentTags = currentItem.tags || defaultTags;
@@ -516,12 +524,99 @@ export default function DocBlogViewer({
                     <div className="h-4 w-2/3 bg-neutral-100 rounded" />
                   </div>
                 ) : docContent ? (
-                  <article className="space-y-8 text-neutral-700 text-sm sm:text-base leading-relaxed">
-                    <div className="prose prose-neutral max-w-none">
-                      <pre className="p-4 rounded-xl bg-neutral-50 border border-neutral-200/80 font-mono text-xs text-neutral-800 leading-relaxed overflow-x-auto whitespace-pre-wrap">
-                        {docContent}
-                      </pre>
-                    </div>
+                  <article className="text-neutral-700 text-sm sm:text-base leading-relaxed">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      rehypePlugins={[rehypeSlug]}
+                      components={{
+                        h1: ({ children }) => (
+                          <h1 className="text-2xl font-bold tracking-tight text-neutral-900 mt-8 mb-4 scroll-mt-24">
+                            {children}
+                          </h1>
+                        ),
+                        h2: ({ id, children }) => (
+                          <h2
+                            id={id}
+                            className="text-xl font-bold tracking-tight text-neutral-900 mt-10 mb-4 scroll-mt-24"
+                          >
+                            {children}
+                          </h2>
+                        ),
+                        h3: ({ id, children }) => (
+                          <h3
+                            id={id}
+                            className="text-lg font-semibold tracking-tight text-neutral-900 mt-8 mb-3 scroll-mt-24"
+                          >
+                            {children}
+                          </h3>
+                        ),
+                        p: ({ children }) => <p className="mb-4 leading-relaxed">{children}</p>,
+                        ul: ({ children }) => (
+                          <ul className="list-disc pl-6 mb-4 space-y-1.5">{children}</ul>
+                        ),
+                        ol: ({ children }) => (
+                          <ol className="list-decimal pl-6 mb-4 space-y-1.5">{children}</ol>
+                        ),
+                        li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+                        blockquote: ({ children }) => (
+                          <blockquote className="border-l-2 border-neutral-300 pl-4 italic text-neutral-600 my-5">
+                            {children}
+                          </blockquote>
+                        ),
+                        hr: () => <hr className="border-neutral-100 my-8" />,
+                        a: ({ href, children }) => (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                            className="text-blue-600 hover:text-blue-700 underline underline-offset-2"
+                          >
+                            {children}
+                          </a>
+                        ),
+                        pre: ({ children }) => (
+                          <pre className="my-5 p-4 rounded-xl bg-neutral-50 border border-neutral-200/80 font-mono text-xs text-neutral-800 leading-relaxed overflow-x-auto">
+                            {children}
+                          </pre>
+                        ),
+                        code: ({ className, children, ...props }) => {
+                          const isBlock = Boolean(className?.includes("language-"));
+                          if (isBlock) {
+                            return (
+                              <code className={`${className} font-mono text-xs`} {...props}>
+                                {children}
+                              </code>
+                            );
+                          }
+                          return (
+                            <code
+                              className="px-1.5 py-0.5 rounded bg-neutral-100 font-mono text-xs text-neutral-800"
+                              {...props}
+                            >
+                              {children}
+                            </code>
+                          );
+                        },
+                        table: ({ children }) => (
+                          <div className="my-6 overflow-x-auto rounded-xl border border-neutral-200">
+                            <table className="w-full text-left text-xs sm:text-sm border-collapse">
+                              {children}
+                            </table>
+                          </div>
+                        ),
+                        thead: ({ children }) => (
+                          <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-900 font-semibold">
+                            {children}
+                          </thead>
+                        ),
+                        th: ({ children }) => <th className="px-4 py-2.5">{children}</th>,
+                        td: ({ children }) => (
+                          <td className="px-4 py-2.5 border-t border-neutral-100">{children}</td>
+                        ),
+                      }}
+                    >
+                      {docContent}
+                    </ReactMarkdown>
                   </article>
                 ) : currentItem.content || children || (
                   <article className="space-y-10 text-neutral-700 text-sm sm:text-base leading-relaxed">
